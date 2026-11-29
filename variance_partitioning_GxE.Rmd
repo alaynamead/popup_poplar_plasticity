@@ -21,6 +21,7 @@ library(dplyr)
 library(tidyr)
 library(viridis) # color palettes
 library(knitr) # kable() for tables
+library(lmerTest) # ranova
 
 # load data
 load('data/clean/mini_garden_phenotypic_and_climate_data_2021-2024.Rdata')
@@ -40,10 +41,29 @@ sessionInfo()
 
 ```
 
+```{r functions}
+
+# function for significance text
+pval_stars <- function(pval){
+  
+  if(pval > 0.05){
+    return('')
+  } else if(pval <= 0.05 & pval > 0.01){
+    return('*')
+  } else if(pval <= 0.01 & pval > 0.001){
+    return('**')
+  } else if(pval <= 0.001){
+    return('***')
+  }
+  
+}
+
+
+```
 
 # Statistics - GxE variance partitioning
 
-Get hte proportion of variance explained by factors modelled as random effects using lmer (most traits) or glmer (traits with binary measures).
+Get the proportion of variance explained by factors modelled as random effects using lmer (most traits) or glmer (traits with binary measures).
 
 ```{r stats_GxE}
 
@@ -81,6 +101,12 @@ explained <- as.data.frame(matrix(nrow = length(traits), ncol = 5))
 colnames(explained) <- c('Genotype x Environment', 'Genotype', 'Block', 'Environment',  'Residual')
 rownames(explained) <- traits
 
+# LRT df
+# colnames need to be in the same order as output of ranova
+lrt <- as.data.frame(matrix(nrow = length(traits), ncol = 4))
+colnames(lrt) <- c('Genotype', 'Block', 'Environment',  'Genotype x Environment')
+rownames(lrt) <- traits
+
 
 # loop through and fit model to each trait
 
@@ -113,16 +139,69 @@ for(n in 1:length(traits)){
     explained[n, 'Residual'] <- (((pi^2) / 3)/vcs_sum)*100
     explained[n,'Block'] <- (vcs[vcs$grp == 'block:garden', 'vcov']/vcs_sum)*100
     
+    # drop random effects to calculate significance (LRT and pvals)
+    # for lmer we can use ranova, here have to do it manually
+    # see ranova examples
+    
+    # drop them in same order used by ranova
+    
+    # genotype
+    m1 <- glmer(as.formula(paste(trait, "~ 1 + (1|garden/block) + (1|genotype:garden)")),
+                           data = df,
+                           family = binomial)
+    sig1 <- anova(mod, m1) 
+    lrt1 <- 2*c(logLik(mod) - logLik(m1))
+    pval1 <- sig1$`Pr(>Chisq)`[2]
+    
+    # block
+    m2 <- glmer(as.formula(paste(trait, "~ 1 + (1|genotype) + (1|genotype:garden)")),
+                           data = df,
+                           family = binomial)
+    sig2 <- anova(mod, m2) 
+    lrt2 <- 2*c(logLik(mod) - logLik(m2))
+    pval2 <- sig2$`Pr(>Chisq)`[2]
+    
+    # environment
+    m3 <- glmer(as.formula(paste(trait, "~ 1 + (1|genotype)")),
+                           data = df,
+                           family = binomial)
+    sig3 <- anova(mod, m3) 
+    lrt3 <- 2*c(logLik(mod) - logLik(m3))
+    pval3 <- sig3$`Pr(>Chisq)`[2]
+    
+    # GxE
+    m4 <- glmer(as.formula(paste(trait, "~ 1 + (1|genotype) + (1|garden/block)")),
+                           data = df,
+                           family = binomial)
+    sig4 <- anova(mod, m4) 
+    lrt4 <- 2*c(logLik(mod) - logLik(m4))
+    pval4 <- sig4$`Pr(>Chisq)`[2]
+    
+    # save them to df
+    lrt_n <- c(lrt1, lrt2, lrt3, lrt4)
+    pval_n <- c(pval1, pval2, pval3, pval4)
+    
+    lrt[n,] <- paste(round(lrt_n, 1), ' (', signif(pval_n, 2), ') ',  sapply(pval_n, pval_stars), sep = '')
+    
   }else{
  
   # run the model
   mod <- lmer(formula, data = df)
+  
+  print(summary(mod))
+  sig <- ranova(mod)
+  print(sig)
   
   # save variances
   # need to make sure column names in explained match groups in vcs
   vcs <- as.data.frame(VarCorr(mod))
   explained[n,] <- vcs$vcov
     
+  # save LRT and pval for each effect (from ranova)
+  lrt_n <- sig$LRT[2:5] # skip term for intercept, which is an NA
+  pval_n <-  sig$`Pr(>Chisq)`[2:5]
+  lrt[n,] <- paste(round(lrt_n, 1), ' (', signif(pval_n, 2), ') ',  sapply(pval_n, pval_stars), sep = '')
+  
   }
 }
 
@@ -167,9 +246,14 @@ ggplot(exp.long, aes(y = trait, x = value, fill = Effect)) +
 
 ```{r table}
 
+# raw variance explained
 kable(explained, label = 'Raw variance explained')
 
+# proportion variance explained
 kable(explained.prop, label = 'Proportion variance explained')
+
+# significance based on LRT for each random effect
+kable(lrt, label = 'LRT for each random effect')
 
 ```
 
@@ -240,7 +324,6 @@ explained.sub <- explained[explained$trait %in% include,]
 
 
 # reorder so they're alphabetical from top to bottom
-# reversed because geom_bar plots them in reverse
 explained.sub$trait_names <- factor(explained.sub$trait_names, levels = sort(explained.sub$trait_names, decreasing = F))
 
 # transform to long-form dataframe for ggplot
@@ -265,9 +348,9 @@ ggplot(exp.sub.long, aes(y = trait_names, x = value, fill = Effect)) +
   theme_set(theme_bw(base_size = 10))
 
 
-#ggsave(file = 'results/plasticity/GxE_variance_explained_allTraits_2023-2024.png', height = 8, width = 8)
+ggsave(file = 'results/plasticity/GxE_variance_explained_allTraits_2023-2024.png', height = 8, width = 8)
 
-#ggsave(file = 'results/plasticity/GxE_variance_explained_allTraits_2023-2024.pdf', height = 8, width = 8)
+ggsave(file = 'results/plasticity/GxE_variance_explained_allTraits_2023-2024.pdf', height = 8, width = 8)
 
 
 ##################
@@ -279,7 +362,7 @@ include <- c("GrowthIncrement_2023", "GrowthIncrement_2024","DOY_Stage2_2023", "
 explained.sub <- explained[explained$trait %in% include,]
 
 # reorder so they're alphabetical from top to bottom
-explained.sub$trait_names <- factor(explained.sub$trait_names, levels = sort(explained.sub$trait_names, decreasing = T))
+explained.sub$trait_names <- factor(explained.sub$trait_names, levels = sort(explained.sub$trait_names, decreasing = F))
 
 exp.sub.long <- explained.sub %>% mutate(trait_names = factor(trait_names)) %>% pivot_longer(cols = c('Genotype x Environment', 'Genotype', 'Environment', 'Residual', 'Block'))
 exp.sub.long$Effect <- factor(exp.sub.long$name, levels =c('Residual', 'Block', 'Genotype x Environment', 'Genotype', 'Environment'))
@@ -297,7 +380,54 @@ ggplot(exp.sub.long, aes(y = trait_names, x = value, fill = Effect)) +
   ylab('Trait') +
   theme_set(theme_bw(base_size = 10))
 
-#ggsave(file = 'results/plasticity/GxE_variance_explained_withBlock_clean_2023-2024.png', height = 8, width = 8)
+ggsave(file = 'results/plasticity/GxE_variance_explained_withBlock_clean_2023-2024.png', height = 8, width = 8)
+
+```
+
+
+```{r nice_table}
+
+
+include <- c("GrowthIncrement_2023", "GrowthIncrement_2024","DOY_Stage2_2023", "DOY_Stage3_2023","DOY_Stage6_2023", "DOY_Stage7_2023", "stage7_presence_2023", "DOY_last_budset_2023", "growing_season_days_2023", "DOY_Stage2_2024", "DOY_Stage3_2024", "DOY_Stage6_2024", "DOY_Stage7_2024", "stage7_presence_2024", "DOY_last_budset_2024", "growing_season_days_2024", "leaf_thickness_avg_mm_2023", "leaf_area_cm2_2023", "leaf_mass_g_2023", "LMA_g_m2_2023", "lower_stomata_pore_length_mean_um", "upper_stomata_pore_length_mean_um", "lower_stomata_density_mm2", "upper_stomata_density_mm2", "stomata_ratio", "upper_stomata_presence", "licor_gsw", "licor_gbw", "licor_ETR", "licor_Fs", "licor_Fm.", "licor_PhiPS2")
+lrt.sub <- lrt[include,]
+
+# simplify trait names, remove units
+rownames(lrt.sub) <- gsub('Stage2_cGDD', 'Stage2_Bud_Flush_cGDD', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('DOY_Stage2', 'Stage2_Bud_Flush_DOY', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('DOY_Stage3', 'Stage3_Leaf_Emergence_DOY', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('DOY_Stage6', 'Stage6_First_Budset_DOY', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('DOY_Stage7', 'Stage7_Lammas_Growth_DOY', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('stage7_presence', 'Stage7_Lammas_Growth_presence', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('DOY_Stage8', 'Stage8_Budset_after_Lammas_DOY', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('DOY_last_budset', 'Stage8_Final_Budset_DOY', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('growing_season_days', 'Growing_Season_Days', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('licor_', '', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('Fm.', "Fm'", rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('upper', "Adaxial", rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('lower', "Abaxial", rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('stomata_ratio', "Stomata_ratio", rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('leaf', 'Leaf', rownames(lrt.sub))
+
+# remove units
+rownames(lrt.sub) <- gsub('_cm2', '', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('_cm', '', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('_mm2', '', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('_m2', '', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('_mm', '', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('_um_', '', rownames(lrt.sub))
+rownames(lrt.sub) <- gsub('_g', '', rownames(lrt.sub))
+
+# reorder so they're alphabetical from top to bottom
+lrt.sub <- lrt.sub[order(rownames(lrt.sub)),]
+
+# remove spaces
+lrt.sub$trait <- gsub('_', ' ', rownames(lrt.sub))
+
+
+# needs to be sorted by trait type, but I'll just do that manually
+
+# save
+write.csv(lrt.sub, file = 'results/plasticity/GxE_variance_explained_LRT.csv')
 
 ```
 
