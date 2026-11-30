@@ -1,6 +1,6 @@
 # Scripts for PopUp Poplar Plasticity Analyses
 
-Code for **"Phenotypic plasticity evolved for climate variability constrains performance under climate warming"**
+Code for **"Phenotypic plasticity evolved under seasonal climate variability constrains performance in warmer non-native environments"**
 
 Alayna Mead*, Michelle Zavala-Paez, Joie R. Beasley-Bennett, Andrew C. Bleich, Ian P. Clancy-Mallue, Dylan G. Fischer, Julie M. Golightly, Kristina M. Hufford, Lee A. Kalcsits, Sara K. Klopf, Jesse R. Lasky, Jared M. LeBoldus, David B. Lowry, Nora Mitchell, Emily V. Moran, Jason P. Sexton, Kelsey L. Søndreli, Matthew C. Fitzpatrick, Jason Holliday, Stephen Keller, Jill A. Hamilton
 
